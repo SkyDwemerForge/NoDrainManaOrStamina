@@ -6,6 +6,9 @@
 
 using RDDM::GetScaling;
 
+namespace ImGui = ImGuiMCP;
+using ImGuiMCP::ImVec2;
+
 void __stdcall RDDM_UI::DrawScales() {
     ImGui::TextUnformatted("RVDME: Scaling");
     ImGui::Separator();
