@@ -8,6 +8,9 @@
 //
 
 #include <windows.h>
+#ifdef GetObject
+    #undef GetObject
+#endif
 #pragma once
 #ifndef _DETOURS_H_
     #define _DETOURS_H_
@@ -39,6 +42,9 @@
         #define _USER32_ 1
 
         #include <windows.h>
+        #ifdef GetObject
+            #undef GetObject
+        #endif
         #if (_MSC_VER < 1310)
         #else
             #pragma warning(push)

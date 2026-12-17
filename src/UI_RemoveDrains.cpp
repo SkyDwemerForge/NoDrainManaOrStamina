@@ -7,15 +7,15 @@
 using RDDM::GetScaling;
 
 void __stdcall RDDM_UI::DrawScales() {
-    ImGui::TextUnformatted("RVDME: Scaling");
-    ImGui::Separator();
+    ImGuiMCP::TextUnformatted("RVDME: Scaling");
+    ImGuiMCP::Separator();
 
     auto& cfg = GetScaling();
 
     auto slider = [](const char* label, std::atomic<float>& ref) {
         float v = ref.load(std::memory_order_relaxed);
-        ImGui::SetNextItemWidth(220.0f);
-        bool changed = ImGui::SliderFloat(label, &v, 0.0f, 2.0f, "%.1f");
+        ImGuiMCP::SetNextItemWidth(220.0f);
+        bool changed = ImGuiMCP::SliderFloat(label, &v, 0.0f, 2.0f, "%.1f");
         if (changed) {
             v = std::clamp(v, 0.0f, 2.0f);
             ref.store(v, std::memory_order_relaxed);
@@ -34,26 +34,26 @@ void __stdcall RDDM_UI::DrawScales() {
     if (dirty) pending = true;
 
     if (pending) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("(pending)");
+        ImGuiMCP::SameLine();
+        ImGuiMCP::TextDisabled("(pending)");
     }
 
-    ImGui::Spacing();
-    ImGui::BeginDisabled(!pending);
-    bool pressed = ImGui::Button("Apply changes", ImVec2{140.0f, 0.0f});
-    ImGui::EndDisabled();
+    ImGuiMCP::Spacing();
+    ImGuiMCP::BeginDisabled(!pending);
+    bool pressed = ImGuiMCP::Button("Apply changes", ImGuiMCP::ImVec2{140.0f, 0.0f});
+    ImGuiMCP::EndDisabled();
     if (pressed) {
         cfg.Save();
         TextDes::ApplyDVME_TextTemplates();
 
         pending = false;
 
-        ImGui::SameLine();
-        ImGui::TextDisabled("✓ applied");
+        ImGuiMCP::SameLine();
+        ImGuiMCP::TextDisabled("✓ applied");
     }
 
-    ImGui::Separator();
-    ImGui::TextDisabled("Tip: 0.0 remove, 1.0 normal, 2.0 double.");
+    ImGuiMCP::Separator();
+    ImGuiMCP::TextDisabled("Tip: 0.0 remove, 1.0 normal, 2.0 double.");
 }
 
 void RDDM_UI::Register() {
