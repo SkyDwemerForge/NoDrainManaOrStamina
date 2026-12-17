@@ -1,66 +1,64 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(RemoveVanillaDestructionMagicEffects VERSION 0.0.1 LANGUAGES CXX)
+project(RemoveVanillaDestructionMagicEffects VERSION 3.0 LANGUAGES CXX)
 
 if(DEFINED ENV{SKYRIM_MODS_FOLDER} AND IS_DIRECTORY "$ENV{SKYRIM_MODS_FOLDER}")
     set(OUTPUT_FOLDER "$ENV{SKYRIM_MODS_FOLDER}/${PROJECT_NAME}")
 endif()
 
-find_package(CommonLibSSE CONFIG REQUIRED)
-add_commonlibsse_plugin(${PROJECT_NAME} 
-    SOURCES
-        src/plugin.cpp
-        src/ScalingConfig.cpp
-        src/UI_RemoveDrains.cpp
-        src/Hooks.cpp
-        src/TextTemplates.cpp
-        src/Detours/detours.cpp
-        src/Detours/disasm.cpp
-        src/Detours/disolx64.cpp
-        src/Detours/image.cpp
-        src/Detours/modules.cpp
+
+set(BUILD_TESTS OFF CACHE BOOL "Build unit tests for CommonLibVR." FORCE)
+
+add_subdirectory(
+    ${CMAKE_CURRENT_SOURCE_DIR}/extern/CommonLibVR-ng
+    ${CMAKE_BINARY_DIR}/_deps/CommonLibVR-ng-build
 )
+
+get_target_property(COMMONLIB_SRC_DIR CommonLibSSE SOURCE_DIR)
+include(${COMMONLIB_SRC_DIR}/cmake/CommonLibSSE.cmake)
+
+include(cmake/CollectFiles.cmake)
+include(cmake/headerlist.cmake)
+include(cmake/sourcelist.cmake)
+
+add_commonlibsse_plugin(${PROJECT_NAME} SOURCES ${headers} ${sources})
 
 target_include_directories(${PROJECT_NAME}
-  PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/include
-  PUBLIC
-  ${CMAKE_CURRENT_SOURCE_DIR}/src )
-
-target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23) 
-
-target_precompile_headers(${PROJECT_NAME}
+    PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
     PRIVATE
-        src/PCH.h
-        src/ScalingConfig.h
-        src/UI_RemoveDrains.h
-        src/Hooks.h
-        src/TextTemplates.h
-        src/common.h
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/extern/SKSEMenuFramework
+        ${CMAKE_CURRENT_SOURCE_DIR}/extern/Detours
 )
 
-set_source_files_properties(
-  src/Detours/detours.cpp
-  src/Detours/disasm.cpp
-  src/Detours/disolx64.cpp
-  src/Detours/image.cpp
-  src/Detours/modules.cpp
-  PROPERTIES
-    SKIP_PRECOMPILE_HEADERS ON       
-    COMPILE_DEFINITIONS "DETOURS_INTERNAL"  
-)
+target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
 
+# Debug logging (RDME_DEBUG_LOG and the debug-only blocks) is compiled in for the Debug build only
+target_compile_definitions(${PROJECT_NAME} PRIVATE "$<$<CONFIG:Debug>:RDME_DEBUG_LOGGING>")
+
+target_precompile_headers(${PROJECT_NAME} PRIVATE include/PCH.h)
+
+include(cmake/detours.cmake)
 
 if(DEFINED OUTPUT_FOLDER)
     set(DLL_FOLDER "${OUTPUT_FOLDER}/SKSE/Plugins")
-
     message(STATUS "SKSE plugin output folder: ${DLL_FOLDER}")
-
     add_custom_command(
-        TARGET "${PROJECT_NAME}"
-        POST_BUILD
+        TARGET "${PROJECT_NAME}" POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${DLL_FOLDER}"
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:${PROJECT_NAME}>" "${DLL_FOLDER}/$<TARGET_FILE_NAME:${PROJECT_NAME}>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:${PROJECT_NAME}>"
+            "${DLL_FOLDER}/$<TARGET_FILE_NAME:${PROJECT_NAME}>"
         VERBATIM
     )
+    if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+        add_custom_command(
+            TARGET "${PROJECT_NAME}" POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "$<TARGET_PDB_FILE:${PROJECT_NAME}>"
+                "${DLL_FOLDER}/$<TARGET_PDB_FILE_NAME:${PROJECT_NAME}>"
+            VERBATIM
+        )
+    endif()
 endif()

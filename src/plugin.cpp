@@ -6,13 +6,6 @@
 #include "TextTemplates.h"
 #include "UI_RemoveDrains.h"
 
-#ifndef DLLEXPORT
-    #include "REL/Relocation.h"
-#endif
-#ifndef DLLEXPORT
-    #define DLLEXPORT __declspec(dllexport)
-#endif
-
 namespace RDDM {
     const std::filesystem::path& _GetThisDllDir() {
         static std::filesystem::path cached = []() {  // NOSONAR: Lazy init
@@ -67,8 +60,9 @@ namespace {
     }
 }
 
-extern "C" DLLEXPORT bool SKSEAPI SKSEPlugin_Load(const SKSE::LoadInterface* skse) {
-    SKSE::Init(skse);
+SKSEPluginLoad(const SKSE::LoadInterface* skse) {
+    // Logging is set up by InitializeLogger_RD (RemoveDrains.log); hook space is reserved here.
+    SKSE::Init(skse, {.log = false, .trampoline = true, .trampolineSize = 1 << 14});
     InitializeLogger_RD();
 
     spdlog::info("[RD] SKSEPlugin_Load");
@@ -76,7 +70,6 @@ extern "C" DLLEXPORT bool SKSEAPI SKSEPlugin_Load(const SKSE::LoadInterface* sks
     spdlog::info("[RD] Config carregada: frostStamina={}, shockMagicka={}", RDDM::GetScaling().frostStamina.load(),
                  RDDM::GetScaling().shockMagicka.load());
 
-    SKSE::AllocTrampoline(1 << 14);
     RDDM_Hook::Install_Hooks();
     spdlog::info("[RD] Hooks instalados.");
 

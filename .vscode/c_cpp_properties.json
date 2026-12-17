@@ -3,7 +3,9 @@
     {
       "name": "x64",
       "includePath": [
+        "${workspaceFolder}/include",
         "${workspaceFolder}/src",
+        "${workspaceFolder}/extern/CommonLibVR-ng/include",
         "${workspaceFolder}/build/release/vcpkg_installed/x64-windows-static-md/include"
       ],
       "defines": ["UNICODE", "_DEBUG"],
