@@ -9,6 +9,12 @@ namespace RDDM {
         std::atomic<float> shockMagicka{1.0f};
         std::atomic<float> fireBurning{1.0f};
 
+        // [AI] (contracts/config-and-files.md)
+        std::atomic<bool> aiEnabled{true};  // use AI-rewritten descriptions when the AI pack is installed
+        std::atomic<int> aiThreads{0};      // worker CPU threads, 0..8; 0 = automatic
+
+        static constexpr int kMaxAiThreads = 8;
+
         void Load();
         void Save() const;
 

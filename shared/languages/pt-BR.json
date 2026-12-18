@@ -1,0 +1,150 @@
+{
+  "schemaVersion": 1,
+  "id": "PORTUGUESE",
+  "name": "Português (Brasil)",
+  "detect": {
+    "words": [
+      "dano",
+      "pontos",
+      "segundos",
+      "segundo",
+      "alvo",
+      "alvos",
+      "ao",
+      "à",
+      "um",
+      "uma",
+      "do",
+      "da",
+      "dos",
+      "das",
+      "em",
+      "com",
+      "vida",
+      "saúde",
+      "vigor",
+      "causa",
+      "por",
+      "que"
+    ],
+    "minShare": 0.2
+  },
+  "tokenize": "words",
+  "validation": {
+    "keywords": {
+      "StaminaDrain": [
+        "vigor"
+      ],
+      "FrostSlow": [
+        "lentidão",
+        "velocidade do alvo",
+        "desacelera"
+      ],
+      "MagickaDrain": [
+        "magicka",
+        "mágicka",
+        "magia"
+      ],
+      "FireBurning": [
+        "em chamas",
+        "dano extra"
+      ]
+    },
+    "ratePhrase": "por segundo",
+    "connectives": [
+      "e",
+      "depois"
+    ],
+    "damageWords": [
+      "dano",
+      "pontos"
+    ]
+  },
+  "prompt": {
+    "system": "Você edita descrições de magias do jogo Skyrim em português. O usuário dá uma lista de efeitos a remover e uma descrição. Apague da descrição todas as palavras que descrevem esses efeitos, e nada mais. Mantenha todas as outras palavras, a ordem delas e todo marcador como {A} exatamente como estão. Só corrija a gramática que a remoção quebrar, como um \"e\" sobrando. Nunca acrescente palavras, números ou efeitos. Responda apenas com a descrição editada, em uma linha.",
+    "removeLabel": "Remover:",
+    "descriptionLabel": "Descrição:",
+    "effects": {
+      "StaminaDrain": "dano ao Vigor",
+      "FrostSlow": "redução da velocidade do alvo",
+      "MagickaDrain": "dano à Magia",
+      "FireBurning": "dano extra a alvos em chamas"
+    },
+    "examples": [
+      {
+        "remove": [
+          "StaminaDrain"
+        ],
+        "description": "Um feixe de gelo que causa {A} pontos de dano gélido à Saúde e ao Vigor.",
+        "answer": "Um feixe de gelo que causa {A} pontos de dano gélido à Saúde."
+      },
+      {
+        "remove": [
+          "MagickaDrain"
+        ],
+        "description": "Um raio que causa {A} pontos de dano elétrico à Saúde e metade disso à Mágicka.",
+        "answer": "Um raio que causa {A} pontos de dano elétrico à Saúde."
+      },
+      {
+        "remove": [
+          "FireBurning"
+        ],
+        "description": "Uma bola de fogo que causa {A} pontos de dano ígneo. Alvos em chamas recebem dano extra.",
+        "answer": "Uma bola de fogo que causa {A} pontos de dano ígneo."
+      },
+      {
+        "remove": [
+          "StaminaDrain"
+        ],
+        "description": "Durante {A} segundos, oponentes próximos recebem {B} pontos de dano gélido e dano ao Vigor por segundo.",
+        "answer": "Durante {A} segundos, oponentes próximos recebem {B} pontos de dano gélido por segundo."
+      },
+      {
+        "remove": [
+          "FrostSlow"
+        ],
+        "description": "Uma estaca de gelo que causa {A} pontos de dano gélido à Saúde e ao Vigor e reduz a velocidade do alvo por {B} segundos.",
+        "answer": "Uma estaca de gelo que causa {A} pontos de dano gélido à Saúde e ao Vigor."
+      },
+      {
+        "remove": [
+          "StaminaDrain",
+          "FrostSlow"
+        ],
+        "description": "Uma estaca de gelo que causa {A} pontos de dano gélido à Saúde e ao Vigor e reduz a velocidade do alvo por {B} segundos.",
+        "answer": "Uma estaca de gelo que causa {A} pontos de dano gélido à Saúde."
+      },
+      {
+        "remove": [
+          "MagickaDrain"
+        ],
+        "description": "Relâmpago que causa {A} pontos de dano de choque à Vida e Magia e salta para outro alvo.",
+        "answer": "Relâmpago que causa {A} pontos de dano de choque à Vida e salta para outro alvo."
+      },
+      {
+        "remove": [
+          "StaminaDrain"
+        ],
+        "description": "O alvo recebe {A} pontos de dano por segundo e o dobro desse valor em dano de Vigor.",
+        "answer": "O alvo recebe {A} pontos de dano por segundo."
+      }
+    ]
+  },
+  "feedback": {
+    "retry": "Escreva só a descrição corrigida.",
+    "reasons": {
+      "still_mentions_effect": "Sua resposta ainda menciona \"{detail}\". Remova essa parte.",
+      "removed_kept_effect": "Você removeu \"{detail}\", que deve ficar.",
+      "lost_rate": "Você perdeu \"{detail}\". Mantenha.",
+      "removed_unrelated": "Você apagou \"{detail}\", que não tem relação com o efeito removido. Mantenha.",
+      "not_deletion_only": "Você acrescentou palavras: {detail}. Apenas apague palavras.",
+      "number_added": "Você acrescentou o número {detail}.",
+      "placeholder_missing": "Você perdeu {detail}. Mantenha todos os marcadores como {A}.",
+      "placeholder_added": "Você criou {detail}. Use só os marcadores do original.",
+      "too_long": "Sua resposta ficou mais longa que o original. Apenas apague palavras.",
+      "too_short": "Você apagou demais. Remova só a parte do efeito.",
+      "empty": "Sua resposta ficou vazia.",
+      "multi_line": "Responda em uma única linha, terminando como o original."
+    }
+  }
+}
