@@ -78,7 +78,10 @@ option(RD_BUILD_TESTS "Build unit tests" ON)
 if(RD_BUILD_TESTS)
     find_package(Catch2 3 CONFIG REQUIRED)
     enable_testing()
-    add_executable(rd_tests ${CMAKE_CURRENT_SOURCE_DIR}/tests/shared_tests.cpp)
+    add_executable(rd_tests
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/shared_tests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/cost_model_tests.cpp
+    )
     target_compile_features(rd_tests PRIVATE cxx_std_23)
     target_link_libraries(rd_tests PRIVATE rd_shared Catch2::Catch2WithMain)
     target_compile_definitions(rd_tests PRIVATE RD_LANGUAGES_DIR="${RD_LANGUAGES_DIR}")
@@ -86,7 +89,9 @@ if(RD_BUILD_TESTS)
     add_test(NAME rd_tests COMMAND rd_tests)
 endif()
 
-if(DEFINED OUTPUT_FOLDER)
+# The worker is deployed from optimized builds only: a Debug worker (unoptimized llama.cpp) evaluates
+# prompts about 6x slower and misses the plugin's start deadline in game.
+if(DEFINED OUTPUT_FOLDER AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
     set(AI_PACK_FOLDER "${OUTPUT_FOLDER}/SKSE/Plugins/RemoveDrains")
     add_custom_command(
         TARGET RemoveDrainsLLM POST_BUILD

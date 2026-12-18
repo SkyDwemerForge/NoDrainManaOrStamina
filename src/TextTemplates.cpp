@@ -32,15 +32,15 @@ namespace {
     static std::unordered_map<const RE::EffectSetting*, std::size_t> g_affectedIndex;  // NOSONAR: Global cache
     static bool g_captured = false;                                                    // NOSONAR: main thread only
 
-    constexpr RE::FormID kWallFrost = 0x0008F3F7;
-    constexpr RE::FormID kWallShock = 0x000BB96F;
-    constexpr RE::FormID kCloakFrost = 0x0003AEA0;
-    constexpr RE::FormID kCloakShock = 0x0003AEA1;
-    constexpr RE::FormID kFireStormMgef = 0x0007A82A;
-    constexpr RE::FormID kBlizzardMgef = 0x000B79FE;
-    constexpr RE::FormID kFreeze = 0x0402732E;
-    constexpr RE::FormID kUnboundedStormsMgef = 0xFE009807;
-    constexpr RE::FormID kUnboundedFreezingMgef = 0xFE009809;
+    using Common::kBlizzardMgef;
+    using Common::kCloakFrostMgef;
+    using Common::kCloakShockMgef;
+    using Common::kFireStormMgef;
+    using Common::kFreezeMgef;
+    using Common::kUnboundedFreezingMgef;
+    using Common::kUnboundedStormsMgef;
+    using Common::kWallFrost;
+    using Common::kWallShock;
     constexpr const char* kExtraNeedle = "extra damage";
     constexpr const char* kExtraSentence = " Targets on fire take extra damage over time.";
 
@@ -174,7 +174,7 @@ namespace {
                                       const TextDes::ScaleSnapshot& sc) {
         const auto fid = m->GetFormID();
         const bool isWall = (fid == kWallFrost) || (fid == kWallShock);
-        const bool isCloak = (fid == kCloakFrost) || (fid == kCloakShock);
+        const bool isCloak = (fid == kCloakFrostMgef) || (fid == kCloakShockMgef);
 
         const bool perSec = WantsPerSecond(m, origDesc);
         const char* elem = frost ? "Frost" : "Shock";
@@ -208,7 +208,7 @@ namespace {
 
         if (ShouldPrintDurationClause(origDesc)) s += " for <dur> seconds";
 
-        if (fid == kFreeze) {
+        if (fid == kFreezeMgef) {
             s += " and slows the target for <15> seconds";
         }
 
@@ -483,4 +483,14 @@ void TextDes::ApplyDVME_TextTemplates() {
             ApplyFireTaper(m, sc.fireBurning);
         }
     }
+}
+
+bool TextDes::TaperModified() { return !g_fireTaperOrig.empty(); }
+
+float TextDes::OriginalTaperWeight(const RE::EffectSetting* m) {
+    if (!m) return 0.0f;
+    if (const auto it = g_fireTaperOrig.find(m->GetFormID()); it != g_fireTaperOrig.end() && it->second.initialized) {
+        return it->second.weight;
+    }
+    return m->data.taperWeight;
 }

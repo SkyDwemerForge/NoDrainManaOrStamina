@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <thread>
 
@@ -115,11 +116,20 @@ namespace rdw {
     }
 
     bool LlamaEngine::Preload(const std::vector<ChatPrompt>& prompts) {
-        for (std::size_t k = 0; k < prompts.size() && k < static_cast<std::size_t>(kPrefixSlots); ++k) {
+        const std::size_t n = std::min(prompts.size(), static_cast<std::size_t>(kPrefixSlots));
+        for (std::size_t k = 0; k < n; ++k) {
+            const auto t0 = std::chrono::steady_clock::now();
             if (!EvaluatePrefix(prompts[k], static_cast<int>(k))) {
                 log_(LogLevel::error, "could not evaluate the prompt prefix " + prompts[k].key);
                 return false;
             }
+            // One line per prompt: the plugin also takes it as a sign of life while the worker
+            // starts (the start deadline counts from the last message, worker-protocol.md).
+            const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            char msg[160];
+            std::snprintf(msg, sizeof(msg), "prompt %s ready in %.1f s (%zu/%zu)", prompts[k].key.c_str(), secs, k + 1,
+                          n);
+            log_(LogLevel::info, msg);
         }
         return true;
     }

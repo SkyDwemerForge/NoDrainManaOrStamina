@@ -3,6 +3,7 @@
 #include "Hooks.h"
 #include "PCH.h"
 #include "ScalingConfig.h"
+#include "SpellCosts.h"
 #include "TextTemplates.h"
 #include "UI_RemoveDrains.h"
 #include "ai/AiDescriptions.h"
@@ -55,10 +56,12 @@ namespace {
         if (!msg) return;
         if (msg->type == SKSE::MessagingInterface::kDataLoaded) {
             RDDM_UI::Register();
-            TextDes::CaptureOriginals();  // before any description is modified
+            TextDes::CaptureOriginals();     // before any description is modified
+            SpellCosts::CaptureOriginals();  // before the text templates scale the fire taper
             AiDescriptions::Init();
             TextDes::ApplyDVME_TextTemplates();
             spdlog::info("[RD] Text templates auto-applied at DataLoaded.");
+            SpellCosts::Apply();
             AiDescriptions::StartGeneration();  // background; only if variants are missing
         }
     }
@@ -71,9 +74,10 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
 
     spdlog::info("[RD] SKSEPlugin_Load");
     RDDM::GetScaling().Load();
-    spdlog::info("[RD] Config carregada: frostStamina={}, shockMagicka={}, aiEnabled={}, aiThreads={}",
+    spdlog::info("[RD] Config carregada: frostStamina={}, shockMagicka={}, aiEnabled={}, aiThreads={}, balanceCosts={}",
                  RDDM::GetScaling().frostStamina.load(), RDDM::GetScaling().shockMagicka.load(),
-                 RDDM::GetScaling().aiEnabled.load(), RDDM::GetScaling().aiThreads.load());
+                 RDDM::GetScaling().aiEnabled.load(), RDDM::GetScaling().aiThreads.load(),
+                 RDDM::GetScaling().balanceCosts.load());
 
     RDDM_Hook::Install_Hooks();
     spdlog::info("[RD] Hooks instalados.");

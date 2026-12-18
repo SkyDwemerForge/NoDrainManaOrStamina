@@ -52,6 +52,9 @@ namespace RDDM {
         const long threads = _getL(ini, "AI", "Threads", 0);
         aiThreads.store((threads >= 0 && threads <= kMaxAiThreads) ? static_cast<int>(threads) : 0,
                         std::memory_order_relaxed);
+
+        // Balance: 0 = off; any other value or a missing key = on.
+        balanceCosts.store(_getL(ini, "Costs", "Balance", 1) != 0, std::memory_order_relaxed);
     }
 
     void ScalingConfig::Save() const {
@@ -69,6 +72,11 @@ namespace RDDM {
                          "; 1 = use AI-rewritten descriptions when the AI pack is installed; 0 = rule-based text only");
         ini.SetLongValue("AI", "Threads", std::clamp(aiThreads.load(std::memory_order_relaxed), 0, kMaxAiThreads),
                          "; Worker CPU threads; 0 = automatic (half the logical cores, clamped to 1..4)");
+
+        ini.SetLongValue(
+            "Costs", "Balance", balanceCosts.load(std::memory_order_relaxed) ? 1 : 0,
+            "; 1 = adjust the Magicka cost of fire, frost and shock spells to the effect scales; 0 = vanilla "
+            "costs");
 
         std::error_code ec;
         std::filesystem::create_directories(path.parent_path(), ec);

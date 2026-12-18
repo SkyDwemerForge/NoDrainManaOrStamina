@@ -13,6 +13,9 @@ namespace RDDM {
         std::atomic<bool> aiEnabled{true};  // use AI-rewritten descriptions when the AI pack is installed
         std::atomic<int> aiThreads{0};      // worker CPU threads, 0..8; 0 = automatic
 
+        // [Costs] Balance (specs/003 contracts/config-and-ui.md): adjust spell costs to the scales
+        std::atomic<bool> balanceCosts{true};
+
         static constexpr int kMaxAiThreads = 8;
 
         void Load();

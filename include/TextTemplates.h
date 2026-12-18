@@ -48,4 +48,11 @@ namespace TextDes {
     // Applies descriptions for the current scales: the AI rewrite when one is accepted for the
     // current combination, otherwise the rule-based text. Main thread only.
     void ApplyDVME_TextTemplates();
+
+    // True once ApplyDVME_TextTemplates() has scaled any fire taper weight.
+    [[nodiscard]] bool TaperModified();
+
+    // The taper weight the effect had before ApplyDVME_TextTemplates() scaled it (its current
+    // weight when it was never scaled). Main thread only.
+    [[nodiscard]] float OriginalTaperWeight(const RE::EffectSetting* m);
 }
