@@ -3,8 +3,46 @@
 #include "SKSEMenuFramework.h"
 #include "ScalingConfig.h"
 #include "TextTemplates.h"
+#include "ai/AiDescriptions.h"
 
 using RDDM::GetScaling;
+
+namespace {
+    constexpr ImGuiMCP::ImVec4 kBusy{1.0f, 0.8f, 0.3f, 1.0f};
+    constexpr ImGuiMCP::ImVec4 kDone{0.45f, 0.85f, 0.45f, 1.0f};
+    constexpr ImGuiMCP::ImVec4 kFailed{1.0f, 0.45f, 0.4f, 1.0f};
+
+    // AI status (contracts/config-and-files.md): a progress bar while the worker runs, then a
+    // clear "done" (or "stopped early") so the player knows when every description is final.
+    void DrawAiStatus() {
+        using AiDescriptions::State;
+        const auto s = AiDescriptions::GetStatus();
+        const std::string line = AiDescriptions::Status();
+        switch (s.state) {
+            case State::generating: {
+                ImGuiMCP::TextColored(kBusy, "%s", line.c_str());
+                const float fraction = s.total > 0 ? static_cast<float>(s.done) / static_cast<float>(s.total) : 0.0f;
+                const std::string overlay = fmt::format("{}/{}", s.done, s.total);
+                ImGuiMCP::ProgressBar(fraction, ImGuiMCP::ImVec2{220.0f, 0.0f}, overlay.c_str());
+                ImGuiMCP::TextDisabled("Descriptions update in game as each one finishes.");
+                break;
+            }
+            case State::ready:
+                ImGuiMCP::TextColored(kDone, "%s", line.c_str());
+                ImGuiMCP::TextDisabled("Done: every description is up to date.");
+                break;
+            case State::stopped:
+                ImGuiMCP::TextColored(kFailed, "%s", line.c_str());
+                ImGuiMCP::TextDisabled("The worker stopped (see RemoveDrains.log); the rest use the rule-based text.");
+                break;
+            case State::off:
+            case State::not_installed:
+            default:
+                ImGuiMCP::TextDisabled("%s", line.c_str());
+                break;
+        }
+    }
+}
 
 void __stdcall RDDM_UI::DrawScales() {
     ImGuiMCP::TextUnformatted("RVDME: Scaling");
@@ -31,6 +69,22 @@ void __stdcall RDDM_UI::DrawScales() {
     dirty |= slider("Shock: Magicka drain", cfg.shockMagicka);
     dirty |= slider("Fire: Burning DoT", cfg.fireBurning);
 
+    // AI descriptions (contracts/config-and-files.md)
+    ImGuiMCP::Spacing();
+    bool aiOn = cfg.aiEnabled.load(std::memory_order_relaxed);
+    if (ImGuiMCP::Checkbox("AI descriptions", &aiOn)) {
+        cfg.aiEnabled.store(aiOn, std::memory_order_relaxed);
+        dirty = true;
+    }
+    int threads = std::clamp(cfg.aiThreads.load(std::memory_order_relaxed), 0, RDDM::ScalingConfig::kMaxAiThreads);
+    ImGuiMCP::SetNextItemWidth(220.0f);
+    if (ImGuiMCP::SliderInt("AI worker threads", &threads, 0, RDDM::ScalingConfig::kMaxAiThreads,
+                            threads == 0 ? "auto" : "%d")) {
+        cfg.aiThreads.store(std::clamp(threads, 0, RDDM::ScalingConfig::kMaxAiThreads), std::memory_order_relaxed);
+        dirty = true;
+    }
+    DrawAiStatus();
+
     if (dirty) pending = true;
 
     if (pending) {
@@ -44,6 +98,9 @@ void __stdcall RDDM_UI::DrawScales() {
     ImGuiMCP::EndDisabled();
     if (pressed) {
         cfg.Save();
+        // Starts generation for missing variants when the AI is on (no restart needed), then
+        // applies whatever is available now; later results are applied as they arrive.
+        AiDescriptions::StartGeneration();
         TextDes::ApplyDVME_TextTemplates();
 
         pending = false;

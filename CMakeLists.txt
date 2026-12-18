@@ -21,7 +21,18 @@ include(cmake/CollectFiles.cmake)
 include(cmake/headerlist.cmake)
 include(cmake/sourcelist.cmake)
 
+find_package(nlohmann_json CONFIG REQUIRED)
+
+# Code shared by the plugin, the LLM worker and the unit tests. No game or llama.cpp dependency.
+collect_project_files(rd_shared_sources "${CMAKE_CURRENT_SOURCE_DIR}/shared/src" "*.cpp")
+collect_project_files(rd_shared_headers "${CMAKE_CURRENT_SOURCE_DIR}/shared/include" "*.h")
+add_library(rd_shared STATIC ${rd_shared_sources} ${rd_shared_headers})
+target_include_directories(rd_shared PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/shared/include)
+target_compile_features(rd_shared PUBLIC cxx_std_23)
+target_link_libraries(rd_shared PUBLIC nlohmann_json::nlohmann_json)
+
 add_commonlibsse_plugin(${PROJECT_NAME} SOURCES ${headers} ${sources})
+target_link_libraries(${PROJECT_NAME} PRIVATE rd_shared)
 
 target_include_directories(${PROJECT_NAME}
     PUBLIC
@@ -40,6 +51,53 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE "$<$<CONFIG:Debug>:RDME_DEBUG
 target_precompile_headers(${PROJECT_NAME} PRIVATE include/PCH.h)
 
 include(cmake/detours.cmake)
+
+# RemoveDrainsLLM.exe: out-of-process llama.cpp worker for the optional AI pack.
+# It lives outside src/ because src/**/*.cpp is globbed into the DLL.
+# The llama/ggml imported targets declare C compile features, so the C language must be enabled.
+enable_language(C)
+find_package(llama CONFIG REQUIRED)
+collect_project_files(rd_worker_sources "${CMAKE_CURRENT_SOURCE_DIR}/tools/llm-worker" "*.cpp")
+collect_project_files(rd_worker_headers "${CMAKE_CURRENT_SOURCE_DIR}/tools/llm-worker" "*.h")
+add_executable(RemoveDrainsLLM ${rd_worker_sources} ${rd_worker_headers})
+target_compile_features(RemoveDrainsLLM PRIVATE cxx_std_23)
+# Prompts.h holds non-ASCII examples; keep string literals UTF-8 whatever the system code page.
+target_compile_options(RemoveDrainsLLM PRIVATE /utf-8)
+target_link_libraries(RemoveDrainsLLM PRIVATE rd_shared llama nlohmann_json::nlohmann_json)
+
+# Language packs (contracts/language-pack.md) sit in languages/ next to the worker; copied next to
+# the built exe too, so --eval and --detect work from the build folder.
+set(RD_LANGUAGES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/shared/languages")
+add_custom_command(
+    TARGET RemoveDrainsLLM POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory "${RD_LANGUAGES_DIR}" "$<TARGET_FILE_DIR:RemoveDrainsLLM>/languages"
+    VERBATIM
+)
+
+option(RD_BUILD_TESTS "Build unit tests" ON)
+if(RD_BUILD_TESTS)
+    find_package(Catch2 3 CONFIG REQUIRED)
+    enable_testing()
+    add_executable(rd_tests ${CMAKE_CURRENT_SOURCE_DIR}/tests/shared_tests.cpp)
+    target_compile_features(rd_tests PRIVATE cxx_std_23)
+    target_link_libraries(rd_tests PRIVATE rd_shared Catch2::Catch2WithMain)
+    target_compile_definitions(rd_tests PRIVATE RD_LANGUAGES_DIR="${RD_LANGUAGES_DIR}")
+    target_compile_options(rd_tests PRIVATE /utf-8)  # the tests hold Chinese and Portuguese literals
+    add_test(NAME rd_tests COMMAND rd_tests)
+endif()
+
+if(DEFINED OUTPUT_FOLDER)
+    set(AI_PACK_FOLDER "${OUTPUT_FOLDER}/SKSE/Plugins/RemoveDrains")
+    add_custom_command(
+        TARGET RemoveDrainsLLM POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${AI_PACK_FOLDER}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:RemoveDrainsLLM>"
+            "${AI_PACK_FOLDER}/$<TARGET_FILE_NAME:RemoveDrainsLLM>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${RD_LANGUAGES_DIR}" "${AI_PACK_FOLDER}/languages"
+        VERBATIM
+    )
+endif()
 
 if(DEFINED OUTPUT_FOLDER)
     set(DLL_FOLDER "${OUTPUT_FOLDER}/SKSE/Plugins")
