@@ -39,6 +39,47 @@ into your "`mods`" folder:
   e.g. `C:\Users\<user>\AppData\Roaming\Vortex\skyrimse\mods`
 
 <img src="https://raw.githubusercontent.com/SkyrimDev/Images/main/images/screenshots/Setting%20Environment%20Variables/SKYRIM_MODS_FOLDER.png" height="150">
+# Spell costs
+
+Fire, frost and shock spells cost less Magicka when you lower the effect they carry and more
+when you raise it. At load the mod prices each component from three vanilla spells:
+
+- **Flames** prices one point of Health damage (its burning is only about 1% of its damage).
+- **Sparks** prices one point of Magicka damage: its cost minus its Health damage.
+- **Frostbite**: what is left after its Health damage is split half to Stamina damage and half
+  to the slow.
+
+Each spell then gets the share of its cost that each component represents, and costs
+`original × (1 + Σ share × (scale − 1))`, rounded, at least 1. With every scale at `1.0` every
+spell keeps its exact original cost. Skill, perks and dual casting still apply on top. Scrolls,
+staves, enchantments and potions never change. If a reference spell is missing or a load order
+changes it so much that a price comes out negative, the mod uses the vanilla prices.
+
+Examples with the vanilla prices (share of the cost that the scale controls):
+
+| Spell | Component | Share |
+| --- | --- | --- |
+| Flames | burning | 1% |
+| Firebolt | burning | 9.1% |
+| Fireball | burning | 16.7% |
+| Fire Storm | burning | 28.6% |
+| Sparks | Magicka damage | 27% |
+| Lightning Bolt, Chain Lightning | Magicka damage | 15.6% |
+| Frostbite, Ice Spike | Stamina damage + slow | 6.7% + 6.7% |
+
+So Sparks costs 19 at `1.0`, 14 with "Shock: Magicka drain" at `0` and 24 at `2.0`.
+
+`Data/SKSE/Plugins/RemoveDrains.ini`:
+
+```ini
+[Costs]
+; 1 = adjust the Magicka cost of fire, frost and shock spells to the effect scales; 0 = vanilla costs
+Balance=1
+```
+
+In the "Scaling" panel, the **Balance spell costs** checkbox turns it off or on; **Apply changes**
+updates the costs in the running game.
+
 # AI descriptions (optional AI pack)
 
 The mod can rewrite the descriptions of frost, shock and fire spells with a small local language

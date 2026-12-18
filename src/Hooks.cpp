@@ -21,11 +21,6 @@ namespace RDDM {
     static std::mutex g_magMutex;                          // NOSONAR: Mutex for g_lastFormattedMag
     static std::unordered_map<RE::EffectSetting*, double>  // NOSONAR: Cache of last formatted magnitudes
         g_lastFormattedMag;
-    constexpr RE::FormID kUnboundedStormsMgef = 0xFE009807;
-    constexpr RE::FormID kUnboundedFreezingMgef = 0xFE009809;
-    constexpr RE::FormID kCloakFrostMgef = 0x0003AEA0;
-    constexpr RE::FormID kCloakShockMgef = 0x0003AEA1;
-    constexpr RE::FormID kBlizzardMgef = 0x000B79FE;
 
     std::string OnEffectFormatted(RE::Effect* effect, std::string full, const std::string& inside, const std::string&,
                                   const std::string&) {
@@ -66,39 +61,16 @@ namespace RDDM {
             cachedMag = it->second;
         }
 
-        const auto formID = mgef->GetFormID();
-
-        bool isHealthStamina = Common::IsDV_Health_Stamina(mgef);
-        bool isHealthMagicka = Common::IsDV_Health_Magicka(mgef);
-
-        if (formID == kUnboundedStormsMgef || formID == kCloakShockMgef) {
-            isHealthMagicka = true;
-        }
-
-        if (formID == kUnboundedFreezingMgef || formID == kCloakFrostMgef || formID == kBlizzardMgef) {
-            isHealthStamina = true;
-        }
-
         double slider = 1.0;
-        if (isHealthStamina) {
+        if (Common::IsFrostStaminaCarrier(mgef)) {
             slider = GetScaling().frostStamina.load(std::memory_order_relaxed);
-        } else if (isHealthMagicka) {
+        } else if (Common::IsShockMagickaCarrier(mgef)) {
             slider = GetScaling().shockMagicka.load(std::memory_order_relaxed);
         } else {
             return full;
         }
 
-        auto secondWeight = static_cast<double>(mgef->data.secondAVWeight);
-
-        if (formID == kUnboundedStormsMgef && secondWeight <= 0.0) {
-            secondWeight = 0.5;
-        }
-
-        if ((formID == kUnboundedFreezingMgef || formID == kCloakFrostMgef || formID == kCloakShockMgef ||
-             formID == kBlizzardMgef) &&
-            secondWeight <= 0.0) {
-            secondWeight = 1.0;
-        }
+        const auto secondWeight = static_cast<double>(Common::EffectiveSecondaryWeight(mgef));
 
         double secD = cachedMag * secondWeight * slider;
         long long sec = std::llround(secD);

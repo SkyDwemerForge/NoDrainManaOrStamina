@@ -2,6 +2,7 @@
 
 #include "SKSEMenuFramework.h"
 #include "ScalingConfig.h"
+#include "SpellCosts.h"
 #include "TextTemplates.h"
 #include "ai/AiDescriptions.h"
 
@@ -69,6 +70,17 @@ void __stdcall RDDM_UI::DrawScales() {
     dirty |= slider("Shock: Magicka drain", cfg.shockMagicka);
     dirty |= slider("Fire: Burning DoT", cfg.fireBurning);
 
+    // Spell costs (specs/003 contracts/config-and-ui.md)
+    bool balance = cfg.balanceCosts.load(std::memory_order_relaxed);
+    if (ImGuiMCP::Checkbox("Balance spell costs", &balance)) {
+        cfg.balanceCosts.store(balance, std::memory_order_relaxed);
+        dirty = true;
+    }
+    if (ImGuiMCP::IsItemHovered()) {
+        ImGuiMCP::SetTooltip(
+            "Spells cost less when you lower their effects and more when you raise them. Off: vanilla costs.");
+    }
+
     // AI descriptions (contracts/config-and-files.md)
     ImGuiMCP::Spacing();
     bool aiOn = cfg.aiEnabled.load(std::memory_order_relaxed);
@@ -102,6 +114,12 @@ void __stdcall RDDM_UI::DrawScales() {
         // applies whatever is available now; later results are applied as they arrive.
         AiDescriptions::StartGeneration();
         TextDes::ApplyDVME_TextTemplates();
+        // Spell data is written on the game's main thread (research.md R7).
+        if (auto* task = SKSE::GetTaskInterface()) {
+            task->AddTask([] { SpellCosts::Apply(); });
+        } else {
+            spdlog::warn("[RD][Costs] No SKSE task interface; spell costs update on the next load.");
+        }
 
         pending = false;
 
