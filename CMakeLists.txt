@@ -89,7 +89,9 @@ if(RD_BUILD_TESTS)
     add_test(NAME rd_tests COMMAND rd_tests)
 endif()
 
-if(DEFINED OUTPUT_FOLDER)
+# The worker is deployed from optimized builds only: a Debug worker (unoptimized llama.cpp) evaluates
+# prompts about 6x slower and misses the plugin's start deadline in game.
+if(DEFINED OUTPUT_FOLDER AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
     set(AI_PACK_FOLDER "${OUTPUT_FOLDER}/SKSE/Plugins/RemoveDrains")
     add_custom_command(
         TARGET RemoveDrainsLLM POST_BUILD

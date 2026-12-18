@@ -25,7 +25,10 @@ namespace AiDescriptions {
         using Clock = std::chrono::steady_clock;
         namespace proto = rd::proto;
 
+        // Start: the worker loads the model and evaluates its prompts before "hello"; each log line
+        // it sends meanwhile is a sign of life and restarts the 60 s wait, up to 5 min in all.
         constexpr auto kHelloTimeout = std::chrono::seconds(60);
+        constexpr auto kHelloMaxWait = std::chrono::minutes(5);
         constexpr auto kResultTimeout = std::chrono::seconds(120);
         constexpr int kSaveEvery = 10;
         constexpr std::int64_t kApplyIntervalMs = 1000;
@@ -325,6 +328,25 @@ namespace AiDescriptions {
             }
         }
 
+        // Waits for "hello" (or "fatal"); every log line restarts the kHelloTimeout wait, within
+        // kHelloMaxWait from the start.
+        WorkerClient::NextStatus WaitForHello(WorkerClient& client, proto::AnyMsg& out) {
+            const auto cap = Clock::now() + kHelloMaxWait;
+            auto deadline = Clock::now() + kHelloTimeout;
+            for (;;) {
+                const auto st = client.Next(out, std::min(deadline, cap));
+                if (st != WorkerClient::NextStatus::message) return st;
+                if (const auto* log = std::get_if<proto::LogMsg>(&out)) {
+                    ForwardLog(*log);
+                    deadline = Clock::now() + kHelloTimeout;
+                    continue;
+                }
+                if (std::holds_alternative<proto::FatalMsg>(out) || std::holds_alternative<proto::HelloMsg>(out)) {
+                    return st;
+                }
+            }
+        }
+
         // Background thread: one generation run.
         void GenerationMain(RDDM_AI::AiPack pack, int threads) {
             RunStats stats;
@@ -341,14 +363,14 @@ namespace AiDescriptions {
                 } else {
                     spdlog::info("[RD][AI] Worker started ({} texts to process).", g_total.load());
                     proto::AnyMsg msg;
-                    const auto st = WaitFor(client, Clock::now() + kHelloTimeout, msg, [](const proto::AnyMsg& m) {
-                        return std::holds_alternative<proto::HelloMsg>(m);
-                    });
+                    const auto st = WaitForHello(client, msg);
                     const auto* hello = std::get_if<proto::HelloMsg>(&msg);
 
                     if (st != WorkerClient::NextStatus::message || !hello) {
                         if (st == WorkerClient::NextStatus::timeout) {
-                            spdlog::error("[RD][AI] Worker did not start within 60 s (timeout).");
+                            spdlog::error(
+                                "[RD][AI] Worker did not start: no sign of life for 60 s, or not ready within 5 min "
+                                "(timeout).");
                         } else if (const auto* fatal = std::get_if<proto::FatalMsg>(&msg);
                                    st == WorkerClient::NextStatus::message && fatal) {
                             spdlog::error("[RD][AI] Worker fatal error: {} {}", fatal->reason, fatal->msg);
