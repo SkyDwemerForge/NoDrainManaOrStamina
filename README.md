@@ -38,3 +38,97 @@ into your "`mods`" folder:
   e.g. `C:\Users\<user>\AppData\Roaming\Vortex\skyrimse\mods`
 
 <img src="https://raw.githubusercontent.com/SkyrimDev/Images/main/images/screenshots/Setting%20Environment%20Variables/SKYRIM_MODS_FOLDER.png" height="150">
+# AI descriptions (optional AI pack)
+
+The mod can rewrite the descriptions of frost, shock and fire spells with a small local language
+model, so they read like the original minus the clauses of the effects you set to `0` (frost
+Stamina drain, frost slow, shock Magicka drain, fire burning damage). Without the AI pack the mod
+works exactly as before, with its rule-based text.
+
+## Installing
+
+The AI pack is a **separate, optional download**. Install it like any other mod, after the main
+file. It adds these files under `Data/SKSE/Plugins/RemoveDrains/`:
+
+| File | Purpose |
+| --- | --- |
+| `RemoveDrainsLLM.exe` | Worker process that runs the model (CPU only, idle priority, at most 2 GB of RAM) |
+| `model.gguf` (name in `model.json`) | The language model |
+| `model.json` | Model manifest (`modelId`, `file`, `bytes`, `contextSize`, `promptVersion`) |
+| `languages/*.json` | Language packs: how each language is recognized and edited (English and Brazilian Portuguese included) |
+| `LICENSES/` | Licenses of llama.cpp, ggml, nlohmann-json and the model |
+
+No internet connection is used; everything runs on your PC.
+
+## First launch
+
+At the main menu the mod checks which descriptions still need a rewrite. Only if something is
+missing it starts the worker in the background; you can keep playing meanwhile. The first launch
+of a base game + DLC setup takes a few minutes in English or Portuguese, which are edited directly.
+Other languages take longer: each text is translated to English, rewritten, and the same deletion
+is applied to your language. A language pack in `languages/` lets a language be edited directly
+(see `specs/001-ai-spell-descriptions/contracts/language-pack.md`); editing a pack regenerates the
+rewrites on the next launch.
+Spells not processed yet show the rule-based text until their rewrite is ready.
+
+Every combination of the four settings is generated, so moving a slider later switches text
+instantly, without running the model again. Later launches reuse the results and do not start
+the worker unless your load order adds or changes descriptions.
+
+## Settings
+
+`Data/SKSE/Plugins/RemoveDrains.ini`:
+
+```ini
+[AI]
+; 1 = use AI-rewritten descriptions when the AI pack is installed; 0 = rule-based text only
+Enabled=1
+; Worker CPU threads; 0 = automatic (half the logical cores, clamped to 1..4)
+Threads=0
+```
+
+In the SKSE Menu Framework panel ("Scaling"): the **AI descriptions** checkbox, the **AI worker
+threads** slider (`auto` = 0) and a status line (`AI: not installed`, `AI: off`,
+`AI: generating 37/120`, `AI: ready (112 rewritten, 8 fallback)`). **Apply changes** saves the
+INI and, when the AI is on and rewrites are missing, starts generating them without a restart.
+
+## The description cache
+
+Results are stored in `Data/SKSE/Plugins/RemoveDrains/descriptions.json` (under Mod Organizer 2
+it lands in the overwrite folder). It is human-readable: every original text with its rewrites
+and, for rejected ones, the reason. Deleting it forces a full regeneration on the next launch.
+A rewrite that fails the automatic check (added numbers, missing value markers, not a pure
+deletion, still mentions the removed effect, ...) is never shown; the rule-based text is used and
+the reason is written to `RemoveDrains.log`.
+
+Before giving up on a rejected rewrite, the worker asks the model again, up to twice, telling it
+what was wrong ("You lost "per second". Keep it."). Every answer goes through the same
+automatic check. At the end of a run the log shows how each rewrite was obtained:
+
+```text
+[RD][AI] Generation finished: 0 reused, 153 generated (141 first try, 12 after retry, 0 on the second path), 143 unchanged, 25 rejected.
+```
+
+## Building the AI pack
+
+The worker is built with the plugin (`cmake --build build/release` produces
+`RemoveDrainsLLM.exe`). To evaluate a model against recorded descriptions:
+
+```powershell
+RemoveDrainsLLM.exe --eval descriptions.json --manifest model.json --language ENGLISH --out report.json
+```
+
+`--max-retries 0 --no-fallback` turns the retries and the second path off, for comparison
+(the game always runs without the second path, as `--no-fallback` does);
+`python tools/eval/compare_reports.py old.json new.json` lists what changed between two reports.
+
+A Debug build records `descriptions.json` even without the AI pack, which gives the evaluation
+corpus. `RemoveDrainsLLM.exe --detect descriptions.json` shows which language pack recognizes each
+recorded text; both modes read the language packs from `languages\` next to the exe (or
+`--languages <dir>`). To package:
+
+```powershell
+./tools/package-ai-pack.ps1 -ModelDir <folder with model.json and the model> -ModelLicense <model license file>
+```
+
+Unit tests of the shared validation code: `ctest --test-dir build/release`.
