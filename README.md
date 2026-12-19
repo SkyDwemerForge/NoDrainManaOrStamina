@@ -84,29 +84,43 @@ updates the costs in the running game.
 
 The mod can rewrite the descriptions of frost, shock and fire spells with a small local language
 model, so they read like the original minus the clauses of the effects you set to `0` (frost
-Stamina drain, frost slow, shock Magicka drain, fire burning damage). Without the AI pack the mod
-works exactly as before, with its rule-based text.
+Stamina drain, frost slow, shock Magicka drain, fire burning damage).
+
+**No download needed for the base game.** The main file ships the author's rewrites of the base
+game and DLC descriptions (the *base cache*), so most players get them without the AI pack. A
+description the base cache does not cover (a spell from another mod, an overhaul's text, a
+language the author did not generate) uses the rule-based text, or is rewritten by the AI pack if
+you install it.
 
 ## Installing
 
-The AI pack is a **separate, optional download**. Install it like any other mod, after the main
-file. It adds these files under `Data/SKSE/Plugins/RemoveDrains/`:
+The main file adds these files under `Data/SKSE/Plugins/RemoveDrains/`:
+
+| File | Purpose |
+| --- | --- |
+| `descriptions.base.json` | The base cache: prebuilt rewrites, read-only (the game never changes it) |
+| `languages/*.json` | Language packs: how each language is recognized and edited (English and Brazilian Portuguese included) |
+
+The AI pack is a **separate, optional download** that rewrites the descriptions the base cache
+does not cover. Install it like any other mod, after the main file; it needs the main file of the
+same release or newer (the language packs ship there). It adds:
 
 | File | Purpose |
 | --- | --- |
 | `RemoveDrainsLLM.exe` | Worker process that runs the model (CPU only, idle priority, at most 2 GB of RAM) |
 | `model.gguf` (name in `model.json`) | The language model |
 | `model.json` | Model manifest (`modelId`, `file`, `bytes`, `contextSize`, `promptVersion`) |
-| `languages/*.json` | Language packs: how each language is recognized and edited (English and Brazilian Portuguese included) |
 | `LICENSES/` | Licenses of llama.cpp, ggml, nlohmann-json and the model |
 
 No internet connection is used; everything runs on your PC.
 
 ## First launch
 
-At the main menu the mod checks which descriptions still need a rewrite. Only if something is
-missing it starts the worker in the background; you can keep playing meanwhile. The first launch
-of a base game + DLC setup takes a few minutes in English or Portuguese, which are edited directly.
+At the main menu the mod checks which descriptions still need a rewrite. Everything the base
+cache already settles is skipped; only if something is still missing (with the AI pack) it starts
+the worker in the background, and you can keep playing meanwhile. On a base game + DLC setup in a
+language the base cache covers the worker is not started at all. Texts it does not cover take a
+few minutes in English or Portuguese, which are edited directly.
 Other languages take longer: each text is translated to English, rewritten, and the same deletion
 is applied to your language. A language pack in `languages/` lets a language be edited directly
 (see `specs/001-ai-spell-descriptions/contracts/language-pack.md`); editing a pack regenerates the
@@ -123,22 +137,31 @@ the worker unless your load order adds or changes descriptions.
 
 ```ini
 [AI]
-; 1 = use AI-rewritten descriptions when the AI pack is installed; 0 = rule-based text only
+; 1 = use AI-rewritten descriptions (base cache, plus the AI pack if installed); 0 = rule-based text only
 Enabled=1
 ; Worker CPU threads; 0 = automatic (half the logical cores, clamped to 1..4)
 Threads=0
 ```
 
 In the SKSE Menu Framework panel ("Scaling"): the **AI descriptions** checkbox, the **AI worker
-threads** slider (`auto` = 0) and a status line (`AI: not installed`, `AI: off`,
-`AI: generating 37/120`, `AI: ready (112 rewritten, 8 fallback)`). **Apply changes** saves the
-INI and, when the AI is on and rewrites are missing, starts generating them without a restart.
+threads** slider (`auto` = 0) and a status line (`AI: off`, `AI: base descriptions (112 rewritten,
+8 fallback)` without the AI pack, `AI: not installed` when there is neither the AI pack nor a base
+cache, `AI: generating 37/120`, `AI: ready (112 rewritten, 8 fallback)`). **Apply changes** saves
+the INI and, when the AI is on and rewrites are missing, starts generating them without a restart.
 
 ## The description cache
 
-Results are stored in `Data/SKSE/Plugins/RemoveDrains/descriptions.json` (under Mod Organizer 2
-it lands in the overwrite folder). It is human-readable: every original text with its rewrites
-and, for rejected ones, the reason. Deleting it forces a full regeneration on the next launch.
+Two files hold results, both human-readable (every original text with its rewrites and, for
+rejected ones, the reason):
+
+- `descriptions.base.json`, the **base cache**, ships with the mod. The game only reads it.
+- `descriptions.json`, the **local cache**, holds what the AI pack generated on your PC. It is
+  written only when the AI pack is installed; under Mod Organizer 2 it lands in the overwrite
+  folder. Updating or reinstalling the mod never touches it. Deleting it regenerates, on the next
+  launch, only what the base cache does not cover.
+
+For each description your own result wins, then the base cache's, then the rule-based text. A
+result that failed only because the worker timed out or crashed is retried at the next launch.
 A rewrite that fails the automatic check (added numbers, missing value markers, not a pure
 deletion, still mentions the removed effect, ...) is never shown; the rule-based text is used and
 the reason is written to `RemoveDrains.log`.
@@ -148,8 +171,11 @@ what was wrong ("You lost "per second". Keep it."). Every answer goes through th
 automatic check. At the end of a run the log shows how each rewrite was obtained:
 
 ```text
-[RD][AI] Generation finished: 0 reused, 153 generated (141 first try, 12 after retry, 0 on the second path), 143 unchanged, 25 rejected.
+[RD][AI] Generation finished: 0 reused, 0 settled by the base cache, 153 generated (141 first try, 12 after retry, 0 on the second path), 143 unchanged, 25 rejected.
 ```
+
+At load the log also says what the base cache covers, e.g.
+`[RD][AI] Base cache: 548 texts, 3112 results (...); 2980 results for 512 texts apply to this load order.`
 
 ## Building the AI pack
 
@@ -172,5 +198,23 @@ recorded text; both modes read the language packs from `languages\` next to the 
 ```powershell
 ./tools/package-ai-pack.ps1 -ModelDir <folder with model.json and the model> -ModelLicense <model license file>
 ```
+
+## Building the base cache (each release)
+
+1. On a profile with only the base game, its DLCs and this mod with the AI pack, launch with the
+   AI on until the menu shows `AI: ready` and the log has no `timeout` or `worker_error` line;
+   repeat for each language to cover.
+2. Turn that local cache into the base cache, with the same worker build and language packs the
+   AI pack ships:
+
+   ```powershell
+   build/release/RemoveDrainsLLM.exe --build-base <MO2>/overwrite/SKSE/Plugins/RemoveDrains/descriptions.json `
+     --manifest <AI pack>/SKSE/Plugins/RemoveDrains/model.json --out shared/base-cache/descriptions.base.json
+   ```
+
+   It keeps only results of the current model and prompt version, drops failed runs and anything
+   about your load order, and prints what it kept and left out (exit code 3 when nothing is kept).
+3. Commit `shared/base-cache/descriptions.base.json`. Every build copies it, with the language
+   packs, next to the DLL when `SKYRIM_MODS_FOLDER` is set.
 
 Unit tests of the shared validation code: `ctest --test-dir build/release`.

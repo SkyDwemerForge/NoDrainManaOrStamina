@@ -32,6 +32,11 @@ namespace {
                 ImGuiMCP::TextColored(kDone, "%s", line.c_str());
                 ImGuiMCP::TextDisabled("Done: every description is up to date.");
                 break;
+            case State::base_only:
+                ImGuiMCP::TextColored(kDone, "%s", line.c_str());
+                ImGuiMCP::TextDisabled(
+                    "From the mod's prebuilt descriptions. Install the AI pack to rewrite the rest.");
+                break;
             case State::stopped:
                 ImGuiMCP::TextColored(kFailed, "%s", line.c_str());
                 ImGuiMCP::TextDisabled("The worker stopped (see RemoveDrains.log); the rest use the rule-based text.");
