@@ -81,6 +81,7 @@ if(RD_BUILD_TESTS)
     add_executable(rd_tests
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/shared_tests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/cost_model_tests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/cache_file_tests.cpp
     )
     target_compile_features(rd_tests PRIVATE cxx_std_23)
     target_link_libraries(rd_tests PRIVATE rd_shared Catch2::Catch2WithMain)
@@ -99,7 +100,6 @@ if(DEFINED OUTPUT_FOLDER AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
             "$<TARGET_FILE:RemoveDrainsLLM>"
             "${AI_PACK_FOLDER}/$<TARGET_FILE_NAME:RemoveDrainsLLM>"
-        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${RD_LANGUAGES_DIR}" "${AI_PACK_FOLDER}/languages"
         VERBATIM
     )
 endif()
@@ -113,8 +113,22 @@ if(DEFINED OUTPUT_FOLDER)
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
             "$<TARGET_FILE:${PROJECT_NAME}>"
             "${DLL_FOLDER}/$<TARGET_FILE_NAME:${PROJECT_NAME}>"
+        # Read-only data of the main download (specs/004-prebuilt-description-cache): the language
+        # packs, which the plugin and the AI pack's worker both read from this folder.
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${RD_LANGUAGES_DIR}" "${DLL_FOLDER}/RemoveDrains/languages"
         VERBATIM
     )
+    # The base description cache, once the author has produced it (RemoveDrainsLLM --build-base).
+    set(RD_BASE_CACHE "${CMAKE_CURRENT_SOURCE_DIR}/shared/base-cache/descriptions.base.json")
+    if(EXISTS "${RD_BASE_CACHE}")
+        add_custom_command(
+            TARGET "${PROJECT_NAME}" POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${RD_BASE_CACHE}"
+                "${DLL_FOLDER}/RemoveDrains/descriptions.base.json"
+            VERBATIM
+        )
+    endif()
     if(CMAKE_BUILD_TYPE STREQUAL "Debug")
         add_custom_command(
             TARGET "${PROJECT_NAME}" POST_BUILD

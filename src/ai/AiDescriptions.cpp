@@ -8,6 +8,7 @@
 #include <ranges>
 #include <set>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include "PCH.h"
@@ -51,6 +52,7 @@ namespace AiDescriptions {
 
         struct RunStats {
             std::size_t reused{0};
+            std::size_t settledByBase{0};       // combinations the base cache settled (none generated)
             std::size_t acceptedFirst{0};       // first try on the first path
             std::size_t acceptedRetry{0};       // after a feedback retry on the first path
             std::size_t acceptedSecondPath{0};  // on the round trip after the direct path failed
@@ -72,9 +74,13 @@ namespace AiDescriptions {
             return fmt::format("reason {}", reason);
         }
 
-        // Guards g_cache, g_sessionHashes, g_effects.
+        // Guards g_cache, g_base, g_baseState, g_sessionHashes, g_effects.
         std::mutex g_mtx;
-        DescriptionCache g_cache;
+        DescriptionCache g_cache;  // local cache, descriptions.json
+        // Base cache shipped with the mod (contracts/base-cache-file.md). Loaded once in Init() and
+        // read-only afterwards: it is never passed to a save function (FR-002, see BasePath()).
+        rd::CacheFile g_base;
+        BaseState g_baseState = BaseState::absent;
         std::set<std::uint64_t> g_sessionHashes;         // entries (current language) used this session
         std::map<std::string, std::uint64_t> g_effects;  // EffectKey -> textHash, for the file
 
@@ -97,6 +103,16 @@ namespace AiDescriptions {
         std::atomic<std::int64_t> g_lastApplyMs{0};
 
         std::filesystem::path CachePath() { return RDDM_AI::AiFolder() / "descriptions.json"; }
+
+        // Read-only (FR-002): only LoadBase() opens this path; every write goes to CachePath(), and
+        // DescriptionCache::Save refuses this file name.
+        std::filesystem::path BasePath() { return RDDM_AI::AiFolder() / kBaseCacheFileName; }
+
+        // The base entry for a session text, by its key and its original text (FR-005).
+        const TextEntry* BaseEntryLocked(const std::string& language, std::uint64_t hash) {
+            const auto* local = g_cache.Find(language, hash);
+            return local ? rd::BaseEntryFor(g_base, language, hash, local->original) : nullptr;
+        }
 
         std::int64_t NowMs() {
             return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
@@ -195,18 +211,42 @@ namespace AiDescriptions {
             }
         }
 
-        std::vector<JobSpec> CollectJobsLocked() {
-            std::vector<JobSpec> jobs;
+        // Jobs for the combinations neither cache settles (FR-006, data-model.md "Settled"), with the
+        // running model and prompt version. Adds to *settledByBase the combinations a base result
+        // settled and the local cache lacked.
+        std::vector<JobSpec> CollectJobsLocked(std::string_view model, std::string_view prompt,
+                                               std::size_t* settledByBase = nullptr) {
+            struct Pending {
+                JobSpec job;
+                bool retryOnly{false};  // every combination is a local transient result
+            };
+            std::vector<Pending> pending;
             for (const auto h : g_sessionHashes) {
                 const auto& language = LanguageOfLocked(h);
                 const auto* e = g_cache.Find(language, h);
                 if (!e) continue;
-                auto missing = e->MissingVariants();
-                if (missing.empty()) continue;
-                jobs.push_back(JobSpec{h, e->original, std::move(missing), e->english, language});
+                const auto* base = rd::BaseEntryFor(g_base, language, h, e->original);
+                if (settledByBase && base) {
+                    for (const auto z : rd::NonEmptySubsets(e->removable)) {
+                        const auto it = e->variants.find(z);
+                        const bool localResult = it != e->variants.end() && !rd::IsTransient(it->second);
+                        if (!localResult && rd::Settled(nullptr, base, g_base, z, model, prompt)) ++*settledByBase;
+                    }
+                }
+                auto todo = rd::Unsettled(*e, base, g_base, model, prompt);
+                if (todo.empty()) continue;
+                const bool retryOnly =
+                    std::ranges::all_of(todo, [e](rd::ZeroSet z) { return e->variants.contains(z); });
+                pending.push_back(Pending{JobSpec{h, e->original, std::move(todo), e->english, language}, retryOnly});
             }
-            // One language after the other, so the worker rarely swaps prompts in and out.
-            std::ranges::stable_sort(jobs, {}, &JobSpec::language);
+            // Retries of timed-out texts last, so one that fails again cannot delay the others; then
+            // one language after the other, so the worker rarely swaps prompts in and out.
+            std::ranges::stable_sort(pending, [](const Pending& a, const Pending& b) {
+                return std::tie(a.retryOnly, a.job.language) < std::tie(b.retryOnly, b.job.language);
+            });
+            std::vector<JobSpec> jobs;
+            jobs.reserve(pending.size());
+            for (auto& p : pending) jobs.push_back(std::move(p.job));
             return jobs;
         }
 
@@ -233,6 +273,43 @@ namespace AiDescriptions {
                 g_lastApplyMs = NowMs();
                 TextDes::ApplyDVME_TextTemplates();
             });
+        }
+
+        // FR-010: one line about the base cache, once per session (contracts/config-and-files.md).
+        void LogBaseLocked(const BaseLoad& load, [[maybe_unused]] std::int64_t ms) {
+            switch (g_baseState) {
+                case BaseState::absent:
+                    spdlog::info("[RD][AI] Base cache not found.");
+                    return;
+                case BaseState::unreadable:
+                    spdlog::warn("[RD][AI] Base cache could not be read ({}); ignored.", load.reason);
+                    return;
+                case BaseState::loaded:
+                    break;
+            }
+            std::size_t texts = 0;
+            std::size_t results = 0;
+            for (const auto h : g_sessionHashes) {
+                const auto& language = LanguageOfLocked(h);
+                const auto* local = g_cache.Find(language, h);
+                const auto* base = BaseEntryLocked(language, h);
+                if (!local || !base || base->variants.empty()) continue;
+                ++texts;
+                for (const auto& zero : base->variants | std::views::keys) {
+                    if ((zero & ~local->removable) == 0) ++results;
+                }
+            }
+            spdlog::info(
+                "[RD][AI] Base cache: {} texts, {} results (model {}, prompt {}); "
+                "{} results for {} texts apply to this load order.",
+                g_base.entries.size(), g_base.VariantCount(), g_base.modelId, g_base.promptVersion, results, texts);
+            if (const auto dropped = load.report.droppedEntries + load.report.droppedVariants; dropped > 0) {
+                spdlog::warn("[RD][AI] Base cache: {} entries or results ignored (malformed or failing the check).",
+                             dropped);
+            }
+#ifdef RDME_DEBUG_LOGGING
+            spdlog::debug("[RD][AI] Base cache loaded in {} ms.", ms);
+#endif
         }
 
         void ForwardLog(const proto::LogMsg& m) {
@@ -398,7 +475,7 @@ namespace AiDescriptions {
                                 }
                                 g_cache.SetHeader(hello->modelId, hello->promptVersion);
                             }
-                            jobs = CollectJobsLocked();
+                            jobs = CollectJobsLocked(hello->modelId, hello->promptVersion, &stats.settledByBase);
                         }
                         g_total = static_cast<int>(jobs.size());
 
@@ -488,13 +565,34 @@ namespace AiDescriptions {
             }
             if (failed) g_workerFailed = true;
             spdlog::info(
-                "[RD][AI] Generation finished: {} reused, {} generated ({} first try, {} after retry, {} on the second "
-                "path), {} unchanged, {} rejected{}.",
-                stats.reused, stats.acceptedFirst + stats.acceptedRetry + stats.acceptedSecondPath, stats.acceptedFirst,
-                stats.acceptedRetry, stats.acceptedSecondPath, stats.unchanged, stats.rejected,
+                "[RD][AI] Generation finished: {} reused, {} settled by the base cache, {} generated ({} first try, {} "
+                "after retry, {} on the second path), {} unchanged, {} rejected{}.",
+                stats.reused, stats.settledByBase, stats.acceptedFirst + stats.acceptedRetry + stats.acceptedSecondPath,
+                stats.acceptedFirst, stats.acceptedRetry, stats.acceptedSecondPath, stats.unchanged, stats.rejected,
                 failed ? " (stopped early; remaining texts use the rule-based fallback)" : "");
             g_generating = false;
             RequestApply(true);
+        }
+    }
+
+    namespace {
+        // Status counts (data-model.md): per session text and non-empty combination, the resolved
+        // result: accepted = rewritten; rejected or none = fallback; unchanged = neither.
+        void CountResultsLocked(StatusInfo& s) {
+            for (const auto h : g_sessionHashes) {
+                const auto& language = LanguageOfLocked(h);
+                const auto* local = g_cache.Find(language, h);
+                if (!local) continue;
+                const auto* base = BaseEntryLocked(language, h);
+                for (const auto z : rd::NonEmptySubsets(local->removable)) {
+                    const auto* r = rd::Resolve(local, base, z);
+                    if (!r || r->status == proto::Status::rejected) {
+                        ++s.fallback;
+                    } else if (r->status == proto::Status::accepted) {
+                        ++s.rewritten;
+                    }
+                }
+            }
         }
     }
 
@@ -505,7 +603,7 @@ namespace AiDescriptions {
             g_pack = RDDM_AI::DetectAiPack();
             g_packInstalled = g_pack.has_value();
 
-            if (!(AiEnabled() && g_pack.has_value()) && !kCorpusMode) return;  // FR-014: nothing read or written
+            if (!AiEnabled() && !kCorpusMode) return;  // AI off: nothing read or written
 
             LoadLanguagesOnce();
             if (g_pack && !g_languages.English()) {
@@ -513,18 +611,29 @@ namespace AiDescriptions {
                     "[RD][AI] AI pack incomplete: no English language pack in languages\\; AI descriptions off.");
                 g_pack.reset();
                 g_packInstalled = false;
-                if (!kCorpusMode) return;
             }
+            // The local cache is read and written only with the AI pack (or in a Debug build).
+            // Without it the session is read-only: the base cache is used, nothing is written
+            // (FR-003).
+            const bool localCache = g_pack.has_value() || kCorpusMode;
 
             // The worker announces the same version: the packaged prompt version plus the
             // language packs' hash, so editing a pack regenerates the cache.
             const auto promptVersion =
                 g_pack ? rd::EffectivePromptVersion(g_pack->promptVersion, g_languages) : std::string{};
+            const auto baseStart = Clock::now();
+            auto base = LoadBase(BasePath(), g_languages);
+            const auto baseMs = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - baseStart).count();
+
             std::lock_guard lk(g_mtx);
-            g_cache.Load(CachePath(), g_pack ? std::string_view{g_pack->modelId} : std::string_view{}, promptVersion,
-                         g_languages);
+            g_base = std::move(base.cache);
+            g_baseState = base.state;
+            if (localCache) {
+                g_cache.Load(CachePath(), g_pack ? std::string_view{g_pack->modelId} : std::string_view{},
+                             promptVersion, g_languages);
+            }
             RegisterSourcesLocked();
-            SaveLocked();
+            if (localCache) SaveLocked();
             g_initialized = true;
             std::map<std::string, std::size_t> perLanguage;
             for (const auto& lang : g_textLanguage | std::views::values) ++perLanguage[lang];
@@ -534,6 +643,7 @@ namespace AiDescriptions {
             }
             spdlog::info("[RD][AI] Language {}: {} source texts ({}), {} cached variants.", g_language,
                          g_sessionHashes.size(), counts, CountCachedVariantsLocked());
+            LogBaseLocked(base, baseMs);
         } catch (const std::exception& ex) {
             spdlog::error("[RD][AI] Init failed: {}", ex.what());
         } catch (...) {
@@ -546,14 +656,22 @@ namespace AiDescriptions {
         Init();
         if (!g_initialized || !g_pack) return;
 
+        // The version the worker will announce, from model.json. A model.json without promptVersion
+        // (hand-made or older AI pack) counts as matching the base cache here, so base rejections do
+        // not start the worker by themselves; the jobs are rebuilt after "hello" with the real
+        // version (data-model.md "Settled").
         std::size_t pending = 0;
+        [[maybe_unused]] std::size_t settledByBase = 0;
         {
             std::lock_guard lk(g_mtx);
-            pending = CollectJobsLocked().size();
+            auto prompt = rd::EffectivePromptVersion(g_pack->promptVersion, g_languages);
+            if (prompt.empty()) prompt = g_base.promptVersion;
+            pending = CollectJobsLocked(g_pack->modelId, prompt, &settledByBase).size();
         }
         if (pending == 0) {
 #ifdef RDME_DEBUG_LOGGING
-            spdlog::debug("[RD][AI] Cache complete, worker not started.");
+            spdlog::debug("[RD][AI] Cache complete ({} combinations settled by the base cache), worker not started.",
+                          settledByBase);
 #endif
             return;
         }
@@ -572,7 +690,7 @@ namespace AiDescriptions {
     }
 
     std::optional<std::string> SelectAiText(const TextDes::AffectedEffect& e, const TextDes::ScaleSnapshot& s) {
-        if (!g_initialized || !g_packInstalled || !AiEnabled()) return std::nullopt;
+        if (!g_initialized || !AiEnabled()) return std::nullopt;
 
         // (1) zero-set: removable effects whose scale is zero
         rd::ZeroSet zero = 0;
@@ -590,24 +708,32 @@ namespace AiDescriptions {
         if (zero == 0) return std::nullopt;
 
         // (3) mixed combination: the source is the rule-based text for these scales
-        const std::uint64_t hash = mixed ? rd::Fnv1a64(TextDes::RuleText(e, s)) : e.textHash;
+        const std::string ruleText = mixed ? TextDes::RuleText(e, s) : std::string{};
+        const std::string_view source = mixed ? std::string_view{ruleText} : std::string_view{e.originalText};
+        const std::uint64_t hash = mixed ? rd::Fnv1a64(ruleText) : e.textHash;
 
-        // (4) accepted rewrite, else rule-based path
+        // (4) the local result, else the base result (FR-004, FR-005); an accepted rewrite is
+        // shown, anything else takes the rule-based path
         std::lock_guard lk(g_mtx);
-        const auto* entry = g_cache.Find(LanguageOfLocked(hash), hash);
-        if (!entry) return std::nullopt;
-        const auto it = entry->variants.find(zero);
-        if (it == entry->variants.end() || it->second.status != proto::Status::accepted || !it->second.text) {
-            return std::nullopt;
-        }
-        return RDDM_AI::Utf8ToGame(*it->second.text, e.legacyEncoding);
+        const auto& language = LanguageOfLocked(hash);
+        const auto* local = g_cache.Find(language, hash);
+        const auto* base = rd::BaseEntryFor(g_base, language, hash, source);
+        const auto* result = rd::Resolve(local, base, zero);
+        if (!result || result->status != proto::Status::accepted || !result->text) return std::nullopt;
+        return RDDM_AI::Utf8ToGame(*result->text, e.legacyEncoding);
     }
 
     StatusInfo GetStatus() {
         StatusInfo s;
-        if (!g_packInstalled) return s;
         if (!AiEnabled()) {
             s.state = State::off;
+            return s;
+        }
+        if (!g_packInstalled) {
+            std::lock_guard lk(g_mtx);
+            if (!g_initialized || g_baseState != BaseState::loaded) return s;  // not_installed
+            s.state = State::base_only;
+            CountResultsLocked(s);
             return s;
         }
         if (g_generating) {
@@ -619,20 +745,7 @@ namespace AiDescriptions {
 
         s.state = g_workerFailed ? State::stopped : State::ready;
         std::lock_guard lk(g_mtx);
-        for (const auto h : g_sessionHashes) {
-            const auto* e = g_cache.Find(LanguageOfLocked(h), h);
-            if (!e) continue;
-            for (const auto z : rd::NonEmptySubsets(e->removable)) {
-                const auto it = e->variants.find(z);
-                if (it == e->variants.end()) {
-                    ++s.fallback;
-                } else if (it->second.status == proto::Status::accepted) {
-                    ++s.rewritten;
-                } else if (it->second.status == proto::Status::rejected) {
-                    ++s.fallback;
-                }
-            }
-        }
+        CountResultsLocked(s);
         return s;
     }
 
@@ -647,6 +760,8 @@ namespace AiDescriptions {
                 return fmt::format("AI: generating {}/{}", s.done, s.total);
             case State::stopped:
                 return fmt::format("AI: stopped early ({} rewritten, {} fallback)", s.rewritten, s.fallback);
+            case State::base_only:
+                return fmt::format("AI: base descriptions ({} rewritten, {} fallback)", s.rewritten, s.fallback);
             case State::ready:
             default:
                 return fmt::format("AI: ready ({} rewritten, {} fallback)", s.rewritten, s.fallback);

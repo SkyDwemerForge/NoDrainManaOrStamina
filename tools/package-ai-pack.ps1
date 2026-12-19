@@ -7,8 +7,9 @@
       SKSE/Plugins/RemoveDrains/RemoveDrainsLLM.exe
       SKSE/Plugins/RemoveDrains/<model file>
       SKSE/Plugins/RemoveDrains/model.json      (promptVersion added from Prompts.h)
-      SKSE/Plugins/RemoveDrains/languages/      (language packs and their guide, shared/languages/)
       SKSE/Plugins/RemoveDrains/LICENSES/       (llama.cpp, ggml, nlohmann-json, the model)
+    The language packs (SKSE/Plugins/RemoveDrains/languages/) ship in the main download since
+    feature 004, so the AI pack requires the main mod of the same release or newer.
     Fails when the zip is larger than 1.5 GB (SC-008).
 
 .EXAMPLE
@@ -20,7 +21,6 @@ param(
     [Parameter(Mandatory = $true)] [string] $ModelLicense,  # the model's license file
     [string] $Exe = "build/release/RemoveDrainsLLM.exe",
     [string] $VcpkgShare = "build/release/vcpkg_installed/x64-windows-static-md/share",
-    [string] $Languages = "shared/languages",
     [string] $Out = "dist/RemoveDrains-AIPack.zip"
 )
 
@@ -34,7 +34,6 @@ if (-not (Test-Path $Exe)) { Fail "Worker not found: $Exe (build the release pre
 $manifestPath = Join-Path $ModelDir "model.json"
 if (-not (Test-Path $manifestPath)) { Fail "model.json not found in $ModelDir." }
 if (-not (Test-Path $ModelLicense)) { Fail "Model license not found: $ModelLicense." }
-if (-not (Test-Path (Join-Path $Languages "en.json"))) { Fail "English language pack not found: $Languages/en.json." }
 
 $manifest = Get-Content $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
 $modelFile = Join-Path $ModelDir $manifest.file
@@ -55,10 +54,6 @@ New-Item -ItemType Directory -Force $licenses | Out-Null
 try {
     Copy-Item $Exe $dest
     Copy-Item $modelFile $dest
-    $langDest = Join-Path $dest "languages"
-    New-Item -ItemType Directory -Force $langDest | Out-Null
-    Copy-Item (Join-Path $Languages "*.json") $langDest
-    Copy-Item (Join-Path $Languages "README.md") $langDest  # guide for writing a language pack
 
     $outManifest = [ordered]@{
         modelId       = $manifest.modelId
@@ -89,6 +84,7 @@ try {
         Fail "AI pack is $gb GB; it must stay at or under 1.5 GB (SC-008)."
     }
     Write-Host "AI pack written: $Out ($gb GB, model $($manifest.modelId), prompt $promptVersion)"
+    Write-Host "AI pack requires the main mod of the same release or newer (languages/ ships there)."
 }
 finally {
     Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue

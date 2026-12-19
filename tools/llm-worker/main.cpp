@@ -3,6 +3,8 @@
 //   --eval <descriptions.json> --manifest <model.json> --language <LANG> [--detected] [--out report.json]
 //          [--threads n] [--max-retries 0-2] [--no-fallback]
 //   --detect <descriptions.json> [--out report.json]     language recognition check
+//   --build-base <descriptions.json> --manifest <model.json> --out <descriptions.base.json>
+//          base cache shipped with the mod (specs/004-prebuilt-description-cache)
 // Every mode takes [--languages <dir>]; the default is the "languages" folder next to the exe.
 // See specs/001-ai-spell-descriptions/contracts/worker-protocol.md and language-pack.md.
 
@@ -21,6 +23,7 @@
 #include <optional>
 #include <string>
 
+#include "BuildBase.h"
 #include "Eval.h"
 #include "LlamaEngine.h"
 #include "Pipeline.h"
@@ -152,6 +155,8 @@ namespace {
                      "  RemoveDrainsLLM --eval <descriptions.json> --manifest <model.json> --language <LANG> "
                      "[--detected] [--out report.json] [--threads n] [--max-retries 0-2] [--no-fallback]\n"
                      "  RemoveDrainsLLM --detect <descriptions.json> [--out report.json]\n"
+                     "  RemoveDrainsLLM --build-base <descriptions.json> --manifest <model.json> "
+                     "--out <descriptions.base.json>\n"
                      "every mode also takes --languages <dir> (default: languages\\ next to the exe)\n");
         return 1;
     }
@@ -161,6 +166,7 @@ int wmain(int argc, wchar_t** argv) {
     bool serve = false;
     std::optional<std::filesystem::path> evalInput;
     std::optional<std::filesystem::path> detectInput;
+    std::optional<std::filesystem::path> buildBaseInput;
     std::filesystem::path languagesDir = DefaultLanguagesDir();
     bool byDetection = false;
     std::optional<std::filesystem::path> manifest;
@@ -180,6 +186,8 @@ int wmain(int argc, wchar_t** argv) {
             byDetection = true;
         } else if (a == L"--detect" && hasValue) {
             detectInput = argv[++i];
+        } else if (a == L"--build-base" && hasValue) {
+            buildBaseInput = argv[++i];
         } else if (a == L"--languages" && hasValue) {
             languagesDir = argv[++i];
         } else if (a == L"--manifest" && hasValue) {
@@ -211,6 +219,11 @@ int wmain(int argc, wchar_t** argv) {
     if (detectInput) {
         const auto packs = rdw::LoadPacksVerbose(languagesDir);
         return packs ? rdw::RunDetect(*detectInput, *packs, out) : 2;
+    }
+    if (buildBaseInput) {
+        if (!manifest || !out) return Usage();
+        const auto packs = rdw::LoadPacksVerbose(languagesDir);
+        return packs ? rdw::RunBuildBase(*buildBaseInput, *manifest, *out, *packs) : 2;
     }
     if (!manifest) return Usage();
     if (serve) return RunServe(*manifest, threads, languagesDir);
